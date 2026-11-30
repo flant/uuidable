@@ -18,21 +18,40 @@ describe Uuidable::ActiveRecord do
   end
 
   context 'when MySQL is unavailable' do
-    errors = [ActiveRecord::ConnectionNotEstablished, ActiveRecord::NoDatabaseError]
-    errors << ActiveRecord::DatabaseConnectionError if defined?(ActiveRecord::DatabaseConnectionError)
-
-    errors.each do |error|
-      context "with #{error}" do
-        before do
-          allow(model).to receive(:connection).and_raise(error)
-          model.uuidable
-        end
-
-        it 'defines the model without uuid column types', :aggregate_failures do
-          expect(model).not_to have_received(:attribute)
-          expect(model.validators_on(:uuid)).not_to be_empty
-        end
+    shared_examples 'a model without uuid column types' do
+      before do
+        allow(model).to receive(:connection).and_raise(error)
+        model.uuidable
       end
+
+      it 'defines the model without uuid column types', :aggregate_failures do
+        expect(model).not_to have_received(:attribute)
+        expect(model.validators_on(:uuid)).not_to be_empty
+      end
+    end
+
+    context 'with ActiveRecord::ConnectionNotEstablished' do
+      let(:error) { ActiveRecord::ConnectionNotEstablished }
+
+      it_behaves_like 'a model without uuid column types'
+    end
+
+    context 'with ActiveRecord::DatabaseConnectionError' do
+      let(:error) { ActiveRecord::DatabaseConnectionError }
+
+      it_behaves_like 'a model without uuid column types'
+    end
+
+    context 'with ActiveRecord::NoDatabaseError' do
+      let(:error) { ActiveRecord::NoDatabaseError }
+
+      it_behaves_like 'a model without uuid column types'
+    end
+
+    context 'with a connection error of the loaded mysql2 driver' do
+      let(:error) { stub_const('Mysql2::Error::ConnectionError', Class.new(StandardError)) }
+
+      it_behaves_like 'a model without uuid column types'
     end
   end
 
