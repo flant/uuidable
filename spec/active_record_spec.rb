@@ -236,6 +236,7 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
         t.binary :uuid__old, limit: 36, null: false
         t.string :notes
         t.string :notes__old
+        t.string :uuid__old_note
       end
       define_model('UuidableNotesRecord', 'uuidable_late_records') { uuidable }
     end
@@ -243,6 +244,7 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
     it 'copies only the UUID column', :aggregate_failures do
       expect(record.uuid__old).to eq(known_uuid)
       expect(record.notes__old).to eq('legacy')
+      expect(record.uuid__old_note).to be_nil
     end
   end
 
