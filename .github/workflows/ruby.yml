@@ -37,7 +37,7 @@ jobs:
         run: echo "mysql=$([ -f gemfiles/activerecord.gemfile ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   mysql:
-    name: MySQL, Active Record ${{ matrix.activerecord }}, Ruby ${{ matrix.ruby }}
+    name: MySQL
     needs: detect
     if: needs.detect.outputs.mysql == 'true'
     runs-on: ubuntu-latest
@@ -55,7 +55,7 @@ jobs:
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
           MYSQL_DATABASE: uuidable_test
-        ports: ['3306:3306']
+        ports: ['127.0.0.1:3306:3306']
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1"
           --health-interval 5s --health-timeout 5s --health-retries 30
