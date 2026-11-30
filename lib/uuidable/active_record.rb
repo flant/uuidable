@@ -39,7 +39,7 @@ module Uuidable
 
       def load_schema!
         super
-        include V1ModelMigration if columns_hash.each_key.any? { |name| name.include?(V1MigrationHelpers::OLD_POSTFIX) }
+        include V1ModelMigration if mysql?(connection) && columns_hash.each_key.any? { |name| V1ModelMigration.old_uuid_column?(name) }
       end
 
       def type_for_column(connection, column)

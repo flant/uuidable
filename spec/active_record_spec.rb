@@ -146,7 +146,7 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
 
   after do
     remove_models('UuidableEarlyRecord', 'UuidableUnreachableRecord', 'UuidableTypedRecord', 'UuidableDefaultRecord',
-                  'UuidableLateRecord')
+                  'UuidableLateRecord', 'UuidableNotesRecord', 'UuidableOtherAdapterRecord')
     connection.drop_table(:uuidable_late_records, if_exists: true)
   end
 
@@ -224,6 +224,40 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
 
     it 'reads the binary UUID as a string' do
       expect(record.uuid).to eq(known_uuid)
+    end
+  end
+
+  context 'with a pre-v1 suffix on a column that is not a UUID' do
+    subject(:record) { UuidableNotesRecord.create!(notes: 'edited', notes__old: 'legacy').reload }
+
+    before do
+      connection.create_table(:uuidable_late_records) do |t|
+        t.uuid
+        t.string :notes
+        t.string :notes__old
+      end
+      define_model('UuidableNotesRecord', 'uuidable_late_records') { uuidable }
+    end
+
+    it 'keeps the column value' do
+      expect(record.notes__old).to eq('legacy')
+    end
+  end
+
+  context 'with a non-MySQL adapter' do
+    subject(:model) { define_model('UuidableOtherAdapterRecord', 'uuidable_late_records') { uuidable } }
+
+    before do
+      connection.create_table(:uuidable_late_records) do |t|
+        t.uuid
+        t.binary :uuid__old, limit: 36
+      end
+      allow(connection).to receive(:adapter_name).and_return('PostgreSQL')
+      model.columns_hash
+    end
+
+    it 'does not set up the pre-v1 callbacks' do
+      expect(model).not_to include(Uuidable::V1ModelMigration)
     end
   end
 end
