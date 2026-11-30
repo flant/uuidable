@@ -4,22 +4,25 @@ require 'spec_helper'
 
 RSpec.describe Uuidable::ActiveRecord, '.uuidable without a database' do
   let(:model) { Class.new(ActiveRecord::Base) { self.table_name = 'things' } }
+  let(:connection_calls) { [] }
 
   before do
     %i[connection lease_connection with_connection].each do |method|
-      allow(model).to receive(method).and_raise(ActiveRecord::ConnectionNotEstablished) if model.respond_to?(method)
+      next unless model.respond_to?(method)
+
+      allow(model).to receive(method) do
+        connection_calls << method
+        raise ActiveRecord::ConnectionNotEstablished
+      end
     end
+    model.uuidable
   end
 
-  it 'defines the model' do
-    expect { model.uuidable }.not_to raise_error
+  it 'does not touch the connection' do
+    expect(connection_calls).to be_empty
   end
 
-  context 'when uuidable is declared' do
-    before { model.uuidable }
-
-    it 'adds the uuid validations' do
-      expect(model.validators_on(:uuid)).not_to be_empty
-    end
+  it 'adds the uuid validations' do
+    expect(model.validators_on(:uuid)).not_to be_empty
   end
 end

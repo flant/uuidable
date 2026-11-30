@@ -39,7 +39,9 @@ module Uuidable
 
       def load_schema!
         super
-        include V1ModelMigration if mysql?(connection) && columns_hash.each_key.any? { |name| V1ModelMigration.old_uuid_column?(name) }
+        return unless columns_hash.each_key.any? { |name| V1ModelMigration.old_uuid_column?(name) }
+
+        include V1ModelMigration if respond_to?(:with_connection) ? with_connection { |c| mysql?(c) } : mysql?(connection)
       end
 
       def type_for_column(connection, column)

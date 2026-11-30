@@ -6,7 +6,7 @@ module Uuidable
     extend ActiveSupport::Concern
 
     def self.old_uuid_column?(name)
-      name.include?(V1MigrationHelpers::OLD_POSTFIX) && name.include?('uuid')
+      name.end_with?(V1MigrationHelpers::OLD_POSTFIX) && name.include?('uuid')
     end
 
     included do
@@ -14,7 +14,7 @@ module Uuidable
         attributes.each_key do |attr_name|
           next unless V1ModelMigration.old_uuid_column?(attr_name)
 
-          new_attr_name = attr_name.gsub(V1MigrationHelpers::OLD_POSTFIX, '')
+          new_attr_name = attr_name.delete_suffix(V1MigrationHelpers::OLD_POSTFIX)
           public_send("#{attr_name}=", attributes[new_attr_name].to_s)
         end
       end

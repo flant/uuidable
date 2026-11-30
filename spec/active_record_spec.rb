@@ -228,18 +228,20 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
   end
 
   context 'with a pre-v1 suffix on a column that is not a UUID' do
-    subject(:record) { UuidableNotesRecord.create!(notes: 'edited', notes__old: 'legacy').reload }
+    subject(:record) { UuidableNotesRecord.create!(uuid: known_uuid, notes: 'edited', notes__old: 'legacy').reload }
 
     before do
       connection.create_table(:uuidable_late_records) do |t|
         t.uuid
+        t.binary :uuid__old, limit: 36, null: false
         t.string :notes
         t.string :notes__old
       end
       define_model('UuidableNotesRecord', 'uuidable_late_records') { uuidable }
     end
 
-    it 'keeps the column value' do
+    it 'copies only the UUID column', :aggregate_failures do
+      expect(record.uuid__old).to eq(known_uuid)
       expect(record.notes__old).to eq('legacy')
     end
   end
