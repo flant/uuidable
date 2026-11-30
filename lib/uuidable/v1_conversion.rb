@@ -101,7 +101,8 @@ module Uuidable
       begin
         @connection.remove_columns(@table_name, *columns.map { |column| new_name(column) })
       rescue StandardError => cleanup_error
-        warn "uuidable: could not remove the converted columns of #{@table_name}: #{cleanup_error.message}"
+        warn "uuidable: could not remove the converted columns of #{@table_name}: #{cleanup_error.message}; " \
+             "drop the *#{V1MigrationHelpers::NEW_POSTFIX} columns before running the migration again"
       end
       raise e
     end
