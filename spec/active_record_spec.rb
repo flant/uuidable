@@ -127,8 +127,15 @@ RSpec.describe Uuidable::ActiveRecord, :mysql do
         t.binary :parent_uuid__old, limit: 36
         t.uuid :owner_uuid, null: true, index: false
         t.binary :owner_uuid__old, limit: 36, null: false
+        t.string :name
+        t.string :import_uuid__old
+        t.uuid :creator_uuid, null: true, index: false
+        t.binary :creator_uuid__old, limit: 36
       end
-      define_model('UuidableTransitionRecord', 'uuidable_transition_records') { uuidable }
+      define_model('UuidableTransitionRecord', 'uuidable_transition_records') do
+        uuidable
+        before_create { self.creator_uuid ||= 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }
+      end
     end
 
     after(:all) do
@@ -148,6 +155,80 @@ RSpec.describe Uuidable::ActiveRecord, :mysql do
 
     it 'writes an empty string to a NOT NULL old column' do
       expect(record.owner_uuid__old).to eq('')
+    end
+
+    it 'copies a UUID that a callback of the model sets' do
+      expect(record.creator_uuid__old).to eq('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
+    end
+
+    context 'when a new record is saved without validations' do
+      subject(:record) do
+        UuidableTransitionRecord.find_or_initialize_by(uuid: '01234567-89ab-4cde-8fab-0123456789ab').tap do |new_record|
+          new_record.save!(validate: false)
+        end.reload
+      end
+
+      it 'copies the UUID' do
+        expect(record.uuid__old).to eq('01234567-89ab-4cde-8fab-0123456789ab')
+      end
+    end
+
+    context 'when a save skips validations' do
+      before do
+        record.parent_uuid = '01234567-89ab-4cde-8fab-0123456789ac'
+        record.save!(validate: false)
+      end
+
+      it 'copies the UUID' do
+        expect(record.reload.parent_uuid__old).to eq('01234567-89ab-4cde-8fab-0123456789ac')
+      end
+    end
+
+    context 'when a save changes the UUID' do
+      before { record.update!(parent_uuid: '01234567-89ab-4cde-8fab-0123456789ac') }
+
+      it 'copies it' do
+        expect(record.reload.parent_uuid__old).to eq('01234567-89ab-4cde-8fab-0123456789ac')
+      end
+    end
+
+    context 'when a save leaves the UUID unchanged' do
+      before do
+        record.update_columns(uuid__old: record.uuid.upcase, import_uuid__old: 'legacy')
+        record.update!(name: 'edited')
+      end
+
+      it 'keeps the original text of the old column' do
+        expect(record.reload.uuid__old).to eq(record.uuid.upcase)
+      end
+
+      it 'keeps an old column without a pair' do
+        expect(record.reload.import_uuid__old).to eq('legacy')
+      end
+    end
+
+    context 'when a validated UUID change is undone before the save' do
+      before do
+        record.parent_uuid = '01234567-89ab-4cde-8fab-0123456789ac'
+        record.valid?
+        record.parent_uuid = nil
+        record.update!(name: 'edited')
+      end
+
+      it 'keeps the old column' do
+        expect(record.reload.parent_uuid__old).to be_nil
+      end
+    end
+
+    context 'when a record is loaded without the old column' do
+      before do
+        partial = UuidableTransitionRecord.select(:id, :uuid, :parent_uuid).find(record.id)
+        partial.update!(parent_uuid: '01234567-89ab-4cde-8fab-0123456789ac')
+      end
+
+      it 'copies the UUID' do
+        expect(record.reload.parent_uuid__old).to eq('01234567-89ab-4cde-8fab-0123456789ac')
+      end
     end
   end
 end
