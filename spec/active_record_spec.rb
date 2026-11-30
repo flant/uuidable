@@ -123,6 +123,10 @@ RSpec.describe Uuidable::ActiveRecord, :mysql do
       ActiveRecord::Base.connection.create_table(:uuidable_transition_records) do |t|
         t.uuid
         t.binary :uuid__old, limit: 36, null: false
+        t.uuid :parent_uuid, null: true, index: false
+        t.binary :parent_uuid__old, limit: 36
+        t.uuid :owner_uuid, null: true, index: false
+        t.binary :owner_uuid__old, limit: 36, null: false
       end
       define_model('UuidableTransitionRecord', 'uuidable_transition_records') { uuidable }
     end
@@ -136,6 +140,14 @@ RSpec.describe Uuidable::ActiveRecord, :mysql do
 
     it 'keeps writing the old column' do
       expect(record.uuid__old).to eq(record.uuid)
+    end
+
+    it 'keeps NULL in a nullable old column' do
+      expect(record.parent_uuid__old).to be_nil
+    end
+
+    it 'writes an empty string to a NOT NULL old column' do
+      expect(record.owner_uuid__old).to eq('')
     end
   end
 end

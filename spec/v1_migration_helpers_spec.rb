@@ -148,6 +148,77 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       end
     end
 
+    context 'with an empty string in a nullable column' do
+      before do
+        connection.execute("UPDATE uuidable_conversions SET reference_uuid = '' WHERE name = 'second'")
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+      end
+
+      it 'converts it to NULL' do
+        expect(rows).to eq([[record_uuid, reference_uuid], [other_uuid, nil]])
+      end
+
+      context 'when rolled back' do
+        before { migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions) }
+
+        it 'restores the empty string' do
+          expect(connection.select_values('SELECT reference_uuid FROM uuidable_conversions ORDER BY id')).to eq([reference_uuid, ''])
+        end
+      end
+    end
+
+    context 'with an empty string in a NOT NULL column' do
+      before { connection.execute("INSERT INTO uuidable_conversions (uuid) VALUES ('')") }
+
+      it 'fails without changing the table' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions) }
+          .to raise_error(Uuidable::V1Conversion::Error, /1 rows of uuidable_conversions\.uuid are empty or NULL/)
+        expect([columns, indexes]).to eq([original_columns, original_indexes])
+      end
+    end
+
+    context 'when a nullable column becomes NOT NULL with an empty string in it' do
+      before { connection.execute("UPDATE uuidable_conversions SET reference_uuid = '' WHERE name = 'second'") }
+
+      it 'fails without changing the table' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'reference_uuid' => { null: false } }) }
+          .to raise_error(Uuidable::V1Conversion::Error, /reference_uuid are empty or NULL/)
+        expect([columns, indexes]).to eq([original_columns, original_indexes])
+      end
+    end
+
+    context 'with a limit in the options' do
+      it 'fails without changing the table' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'uuid' => { limit: 32 } }) }
+          .to raise_error(ArgumentError, /Unsupported options for uuid: limit/)
+        expect(columns).to eq(original_columns)
+      end
+    end
+
+    context 'with 16 characters that are not a UUID in a text column' do
+      before do
+        connection.add_column(:uuidable_conversions, :legacy_uuid, :string, limit: 36)
+        connection.execute("UPDATE uuidable_conversions SET legacy_uuid = 'abcdefghijklmnop'")
+      end
+
+      it 'fails without changing the table' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'legacy_uuid' => {} }, skip_type_check: true) }
+          .to raise_error(ActiveRecord::StatementInvalid, /Incorrect string value/)
+        expect(columns.map(&:first)).to eq(%w[id uuid reference_uuid name legacy_uuid])
+      end
+    end
+
+    context 'with 16 bytes in a binary column' do
+      before do
+        connection.execute("UPDATE uuidable_conversions SET reference_uuid = UUID_TO_BIN('#{other_uuid}') WHERE name = 'first'")
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+      end
+
+      it 'keeps them as the UUID' do
+        expect(rows).to eq([[record_uuid, other_uuid], [other_uuid, nil]])
+      end
+    end
+
     context 'with UUIDs that differ only in case' do
       before { connection.execute("INSERT INTO uuidable_conversions (uuid) VALUES ('#{record_uuid.upcase}')") }
 
@@ -236,6 +307,21 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
         expect { migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions) }
           .to raise_error(Uuidable::V1Conversion::Error, /1 rows of uuidable_conversions\.reference_uuid differ/)
         expect(columns.map(&:first)).to include('reference_uuid__old')
+      end
+    end
+
+    context 'when a model saved a row with a NULL UUID' do
+      before do
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+        define_model('UuidableConversionRecord', 'uuidable_conversions') { uuidable }
+        UuidableConversionRecord.find_by!(name: 'first').update!(reference_uuid: nil)
+        migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions)
+      end
+
+      after { remove_models('UuidableConversionRecord') }
+
+      it 'restores it' do
+        expect(rows).to eq([[record_uuid, nil], [other_uuid, nil]])
       end
     end
 

@@ -9,7 +9,7 @@ module Uuidable
   #    during the conversion are converted too;
   # 2. in one statement, rename the original to *__old, turn the generated column
   #    into a regular one under the original name and rebuild the indexes.
-  class V1Conversion
+  class V1Conversion # rubocop:disable Metrics/ClassLength
     class Error < StandardError; end
 
     INDEX_ATTRIBUTES = { length: :lengths, order: :orders, type: :type, using: :using, comment: :comment }.freeze
@@ -21,20 +21,16 @@ module Uuidable
     end
 
     # @param columns [Array<ActiveRecord::ConnectionAdapters::Column>] 36-byte UUID columns
-    # @param columns_options [Hash{String => Hash}] :limit, :null and :comment for converted columns
+    # @param columns_options [Hash{String => Hash}] :null and :comment for converted columns
     def migrate(columns, columns_options = {})
       return if columns.empty?
 
-      definitions = columns.to_h { |column| [column.name, definition(column, columns_options[column.name])] }
+      options = columns.to_h { |column| [column.name, column_options(column, columns_options[column.name])] }
       refuse_keys!(columns)
+      refuse_empty_values!(columns.reject { |column| options[column.name][:null] })
       add_converted_columns(columns)
       remove_converted_columns_on_failure(columns) do
-        alter_table(indexes_on(columns)) do
-          columns.flat_map do |column|
-            ["RENAME COLUMN #{quote(column.name)} TO #{quote(old_name(column))}",
-             "CHANGE COLUMN #{quote(new_name(column))} #{quote(column.name)} #{definitions[column.name]}"]
-          end
-        end
+        alter_table(indexes_on(columns)) { columns.flat_map { |column| convert_clauses(column, options[column.name]) } }
       end
     end
 
@@ -68,18 +64,33 @@ module Uuidable
 
     # A rollback restores *__old, so it would lose rows written without the V1ModelMigration callbacks.
     def refuse_stale_old_values!(columns)
+      old_columns = @connection.columns(@table_name).index_by(&:name)
       columns.each do |column|
+        old_value = converted_value(old_columns.fetch(old_name(column)))
         stale = @connection.select_value(<<~SQL).to_i
-          SELECT COUNT(*) FROM #{@quoted_table} WHERE NOT (#{quote(column.name)} <=> #{converted_value(old_name(column))})
+          SELECT COUNT(*) FROM #{@quoted_table} WHERE NOT (#{quote(column.name)} <=> #{old_value})
         SQL
         raise Error, "#{stale} rows of #{@table_name}.#{column.name} differ from #{old_name(column)}; copy them first" unless stale.zero?
       end
     end
 
+    # An empty string converts to NULL, which a NOT NULL column cannot take.
+    def refuse_empty_values!(columns)
+      columns.each do |column|
+        empty = @connection.select_value("SELECT COUNT(*) FROM #{@quoted_table} WHERE #{converted_value(column)} IS NULL").to_i
+        raise Error, "#{empty} rows of #{@table_name}.#{column.name} are empty or NULL; fill them or pass null: true" unless empty.zero?
+      end
+    end
+
+    def convert_clauses(column, options)
+      ["RENAME COLUMN #{quote(column.name)} TO #{quote(old_name(column))}",
+       "CHANGE COLUMN #{quote(new_name(column))} #{quote(column.name)} #{definition(options)}"]
+    end
+
     def add_converted_columns(columns)
       @connection.change_table(@table_name, bulk: true) do |table|
         columns.each do |column|
-          table.virtual new_name(column), type: :binary, limit: 16, as: converted_value(column.name), stored: true, after: column.name
+          table.virtual new_name(column), type: :binary, limit: 16, as: converted_value(column), stored: true, after: column.name
         end
       end
     end
@@ -95,19 +106,24 @@ module Uuidable
       raise e
     end
 
-    # 16-byte values are already binary. Anything else that is not a UUID makes UUID_TO_BIN fail the ALTER.
-    def converted_value(column_name)
-      column = quote(column_name)
-      "IF(OCTET_LENGTH(#{column}) = 16, #{column}, UUID_TO_BIN(#{column}))"
+    # An empty string means no UUID, and 16 bytes in a binary column are a UUID already. Anything
+    # else that is not a UUID makes UUID_TO_BIN fail the ALTER.
+    def converted_value(column)
+      name = quote(column.name)
+      converted = "UUID_TO_BIN(NULLIF(#{name}, ''))"
+      column.type == :binary ? "IF(OCTET_LENGTH(#{name}) = 16, #{name}, #{converted})" : converted
     end
 
-    def definition(column, options)
-      options = { limit: 16, null: column.null, comment: column.comment }.merge((options || {}).transform_keys(&:to_sym))
-      unknown = options.keys - %i[limit null comment]
+    def column_options(column, options)
+      options = { null: column.null, comment: column.comment }.merge((options || {}).transform_keys(&:to_sym))
+      unknown = options.keys - %i[null comment]
       raise ArgumentError, "Unsupported options for #{column.name}: #{unknown.join(', ')}" if unknown.any?
 
-      [@connection.type_to_sql(:binary, limit: options[:limit]),
-       ('NOT NULL' unless options[:null]),
+      options
+    end
+
+    def definition(options)
+      [@connection.type_to_sql(:binary, limit: 16), ('NOT NULL' unless options[:null]),
        ("COMMENT #{@connection.quote(options[:comment])}" if options[:comment])].compact.join(' ')
     end
 
