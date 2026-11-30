@@ -128,7 +128,11 @@ module Uuidable
     end
 
     def indexes_on(columns)
-      @connection.indexes(@table_name).select { |index| (Array(index.columns) & columns.map(&:name)).any? }
+      names = columns.map(&:name)
+      @connection.indexes(@table_name).select do |index|
+        # Rails gives the parts of an index with an expression as one SQL string.
+        index.columns.is_a?(String) ? names.any? { |name| index.columns.include?(quote(name)) } : (index.columns & names).any?
+      end
     end
 
     # Drops the indexes, applies the column changes and adds the indexes back in one statement.

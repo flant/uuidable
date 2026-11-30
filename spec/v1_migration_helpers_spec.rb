@@ -144,6 +144,38 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       end
     end
 
+    context 'with functional indexes' do
+      let(:index_columns) do
+        connection.select_rows(<<~SQL)
+          SELECT INDEX_NAME, SEQ_IN_INDEX, COALESCE(COLUMN_NAME, EXPRESSION), NON_UNIQUE FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'uuidable_conversions' AND INDEX_NAME LIKE 'conversion_f%'
+        SQL
+                  .map { |name, seq, part, non_unique| [name, seq.to_i, part, non_unique.to_i] }.sort
+      end
+      let(:original_index_columns) do
+        [['conversion_function_of_uuid', 1, 'left(`uuid`,4)', 1], ['conversion_functional', 1, 'uuid', 0],
+         ['conversion_functional', 2, 'lower(`name`)', 0]]
+      end
+
+      before do
+        connection.execute('CREATE UNIQUE INDEX conversion_functional ON uuidable_conversions (uuid, (LOWER(name)))')
+        connection.execute('CREATE INDEX conversion_function_of_uuid ON uuidable_conversions ((LEFT(uuid, 4)))')
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+      end
+
+      it 'rebuilds them on the converted columns' do
+        expect(index_columns).to eq(original_index_columns)
+      end
+
+      context 'when rolled back' do
+        before { migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions) }
+
+        it 'rebuilds them on the restored columns' do
+          expect(index_columns).to eq(original_index_columns)
+        end
+      end
+    end
+
     context 'with an empty options hash for a nullable column' do
       before { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'reference_uuid' => {} }) }
 
