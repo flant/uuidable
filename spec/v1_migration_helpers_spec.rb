@@ -33,6 +33,10 @@ RSpec.shared_context 'with a pre-v1 table' do
   end
 
   after { connection.drop_table(:uuidable_conversions) }
+
+  def table_columns(table = :uuidable_conversions)
+    connection.columns(table).map { |column| [column.name, column.limit, column.null] }
+  end
 end
 
 RSpec.describe Uuidable::V1MigrationHelpers, :mysql do
@@ -219,6 +223,92 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       end
     end
 
+    context 'with a listed column that cannot be converted' do
+      before { connection.add_column(:uuidable_conversions, :legacy_uuid, :string, limit: 36) }
+
+      it 'fails on a misspelled name without changing the table' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'uuid' => {}, 'refrence_uuid' => {} }) }
+          .to raise_error(Uuidable::V1Conversion::Error, /refrence_uuid in uuidable_conversions: not a pre-v1 UUID column/)
+        expect(columns.map(&:first)).to eq(%w[id uuid reference_uuid name legacy_uuid])
+      end
+
+      it 'fails on a column of another type without skip_type_check' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'legacy_uuid' => {} }) }
+          .to raise_error(Uuidable::V1Conversion::Error, /legacy_uuid in uuidable_conversions: .*skip_type_check/)
+      end
+
+      context 'with skip_type_check' do
+        before { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'legacy_uuid' => {} }, skip_type_check: true) }
+
+        it 'converts it' do
+          expect(columns).to include(['legacy_uuid', 16, true])
+        end
+      end
+    end
+
+    context 'with a listed column that an earlier run converted' do
+      before do
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'uuid' => {} })
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'uuid' => {}, 'reference_uuid' => {} })
+      end
+
+      it 'converts the rest' do
+        expect([columns.map(&:first), rows])
+          .to eq([%w[id uuid__old uuid reference_uuid__old reference_uuid name], [[record_uuid, reference_uuid], [other_uuid, nil]]])
+      end
+    end
+
+    context 'with a listed column that is 16 bytes already' do
+      before do
+        connection.add_column(:uuidable_conversions, :external_uuid, :binary, limit: 16)
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'uuid' => {}, 'external_uuid' => {} })
+      end
+
+      it 'converts the rest and leaves it alone' do
+        expect(columns.map(&:first)).to eq(%w[id uuid__old uuid reference_uuid name external_uuid])
+      end
+    end
+
+    { 'up' => :up, 'change' => :change }.each do |kind, method_name|
+      context "when a migration with #{kind} that failed halfway is run again" do
+        let(:two_tables) do
+          Class.new(migration_class) do
+            define_method(method_name) do
+              uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+              uuidable_migrate_uuid_columns_to_v1(:uuidable_conversion_children, { 'parent_uuid' => {} })
+            end
+          end.new
+        end
+
+        before do
+          connection.create_table(:uuidable_conversion_children) { |t| t.uuid :parent_uuid, limit: 36, index: false }
+          connection.execute("INSERT INTO uuidable_conversion_children (parent_uuid) VALUES ('not-a-uuid')")
+        end
+
+        after { connection.drop_table(:uuidable_conversion_children) }
+
+        it 'stops after the first table' do
+          expect { two_tables.migrate(:up) }.to raise_error(ActiveRecord::StatementInvalid, /Incorrect string value: 'not-a-uuid'/)
+          expect([table_columns.map(&:first), table_columns(:uuidable_conversion_children).map(&:first)])
+            .to eq([%w[id uuid__old uuid reference_uuid__old reference_uuid name], %w[id parent_uuid]])
+        end
+
+        context 'when run again after the data is fixed' do
+          before do
+            two_tables.migrate(:up)
+          rescue ActiveRecord::StatementInvalid
+            connection.execute("UPDATE uuidable_conversion_children SET parent_uuid = '#{record_uuid}'")
+            two_tables.migrate(:up)
+          end
+
+          it 'converts the rest' do
+            expect([table_columns.map(&:first), table_columns(:uuidable_conversion_children).map(&:first)])
+              .to eq([%w[id uuid__old uuid reference_uuid__old reference_uuid name], %w[id parent_uuid__old parent_uuid]])
+          end
+        end
+      end
+    end
+
     context 'with UUIDs that differ only in case' do
       before { connection.execute("INSERT INTO uuidable_conversions (uuid) VALUES ('#{record_uuid.upcase}')") }
 
@@ -325,6 +415,57 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       end
     end
 
+    context 'with a misspelled listed column' do
+      before { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions) }
+
+      it 'fails without changing the table' do
+        expect { migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions, :uuid, :uuid_typo) }
+          .to raise_error(Uuidable::V1Conversion::Error, /uuid_typo in uuidable_conversions: no such column/)
+        expect(columns.map(&:first)).to eq(%w[id uuid__old uuid reference_uuid__old reference_uuid name])
+      end
+    end
+
+    context 'with a listed column that an earlier run restored' do
+      before do
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+        migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions, :uuid)
+        migration.uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions, :uuid, :reference_uuid)
+      end
+
+      it 'restores the rest' do
+        expect([columns, rows]).to eq([original_columns, [[record_uuid, reference_uuid], [other_uuid, nil]]])
+      end
+    end
+
+    context 'when a reversible rollback of a column of another type is reverted' do
+      let(:reversible_migration) do
+        Class.new(migration_class) do
+          def change
+            uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions, :legacy_uuid)
+          end
+        end.new
+      end
+
+      before do
+        connection.add_column(:uuidable_conversions, :legacy_uuid, :string, limit: 36)
+        connection.execute("UPDATE uuidable_conversions SET legacy_uuid = '#{other_uuid}'")
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'legacy_uuid' => {} }, skip_type_check: true)
+        reversible_migration.migrate(:up)
+      end
+
+      it 'restores the column' do
+        expect(connection.columns(:uuidable_conversions).find { |column| column.name == 'legacy_uuid' }.type).to eq(:string)
+      end
+
+      context 'when migrated down' do
+        before { reversible_migration.migrate(:down) }
+
+        it 'converts it again' do
+          expect(columns.last(2)).to eq([['legacy_uuid__old', 36, true], ['legacy_uuid', 16, true]])
+        end
+      end
+    end
+
     context 'with a column that was created with 16 bytes' do
       before do
         connection.add_column(:uuidable_conversions, :external_uuid, :binary, limit: 16)
@@ -334,6 +475,39 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
 
       it 'leaves it alone' do
         expect(columns).to eq(original_columns + [['external_uuid', 16, true]])
+      end
+    end
+  end
+
+  describe 'a call without a column list on a partly converted table' do
+    let(:change_migration) do
+      Class.new(migration_class) do
+        def change
+          uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+        end
+      end.new
+    end
+    let(:up_down_migration) do
+      Class.new(migration_class) do
+        def up
+          uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
+        end
+      end.new
+    end
+
+    before { migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'uuid' => {} }) }
+
+    it 'refuses to convert in change, as reverting it would restore the other columns too' do
+      expect { change_migration.migrate(:up) }
+        .to raise_error(Uuidable::V1Conversion::Error, /uuidable_conversions is partly converted \(uuid\)/)
+      expect(columns.map(&:first)).to eq(%w[id uuid__old uuid reference_uuid name])
+    end
+
+    context 'when a migration with up converts it' do
+      before { up_down_migration.migrate(:up) }
+
+      it 'converts the remaining columns' do
+        expect(columns.map(&:first)).to eq(%w[id uuid__old uuid reference_uuid__old reference_uuid name])
       end
     end
   end
