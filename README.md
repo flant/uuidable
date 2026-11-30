@@ -32,7 +32,7 @@ class Project < ActiveRecord::Base
 end
 ```
 
-On MySQL `uuidable` reads the table columns when the model is defined. If the database is unavailable at that moment (e.g. `rake assets:precompile`), the model still loads, but its uuid columns keep the raw binary type instead of `MySQLBinUUID` for the rest of that process.
+On MySQL `uuidable` reads the table columns when the model is defined. If the database is unavailable at that moment (e.g. `rake assets:precompile`), the model still loads, but for the rest of that process its uuid columns keep the raw binary type instead of `MySQLBinUUID` and the v1 migration callbacks for `*__old` columns are not set up. Restart such a process before it serves requests or writes data.
 
 You can use special methods in migrations:
 ```ruby

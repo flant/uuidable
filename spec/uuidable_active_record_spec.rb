@@ -23,24 +23,26 @@ describe Uuidable::ActiveRecord do
 
     errors.each do |error|
       context "with #{error}" do
-        before { allow(model).to receive(:connection).and_raise(error) }
-
-        it 'defines the model' do
-          expect { model.uuidable }.not_to raise_error
+        before do
+          allow(model).to receive(:connection).and_raise(error)
+          model.uuidable
         end
 
-        context 'when uuidable is declared' do
-          before { model.uuidable }
-
-          it 'skips uuid column types' do
-            expect(model).not_to have_received(:attribute)
-          end
-
-          it 'still adds uuid validations' do
-            expect(model.validators_on(:uuid)).not_to be_empty
-          end
+        it 'defines the model without uuid column types', :aggregate_failures do
+          expect(model).not_to have_received(:attribute)
+          expect(model.validators_on(:uuid)).not_to be_empty
         end
       end
+    end
+  end
+
+  context 'when the schema query fails for another reason' do
+    before do
+      allow(model).to receive(:connection).and_raise(ActiveRecord::StatementInvalid)
+    end
+
+    it 'raises the original error' do
+      expect { model.uuidable }.to raise_error(ActiveRecord::StatementInvalid)
     end
   end
 
@@ -52,12 +54,12 @@ describe Uuidable::ActiveRecord do
       allow(model).to receive(:connection).and_return(connection)
       allow(model).to receive(:columns).and_return(
         [column('id', :integer, 8), column('uuid', :binary, 16), column('owner_uuid', :binary, 16),
-         column('uuid_text', :string, 36), column('name', :binary, 16)]
+         column('uuid_text', :string, 36), column('uuid_hash', :binary, 32), column('name', :binary, 16)]
       )
       model.uuidable
     end
 
-    it 'assigns MySQLBinUUID type to 16-byte binary uuid columns only' do
+    it 'assigns MySQLBinUUID type to 16-byte binary uuid columns only', :aggregate_failures do
       expect(model).to have_received(:attribute).with(:uuid, instance_of(MySQLBinUUID::Type))
       expect(model).to have_received(:attribute).with(:owner_uuid, instance_of(MySQLBinUUID::Type))
       expect(model).to have_received(:attribute).twice

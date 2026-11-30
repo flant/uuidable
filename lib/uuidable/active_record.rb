@@ -34,8 +34,8 @@ module Uuidable
 
               include V1ModelMigration if columns.any? { |c| c.name.include?(V1MigrationHelpers::OLD_POSTFIX) }
             end
-          # Mysql2 must stay last: the constant is resolved only when earlier classes don't match, and mysql2 may not be loaded.
-          rescue ::ActiveRecord::ConnectionNotEstablished, ::ActiveRecord::NoDatabaseError, Mysql2::Error::ConnectionError # rubocop:disable Lint/SuppressedException
+          rescue ::ActiveRecord::ConnectionNotEstablished, ::ActiveRecord::NoDatabaseError, # rubocop:disable Lint/SuppressedException
+                 *(defined?(::Mysql2::Error::ConnectionError) ? [::Mysql2::Error::ConnectionError] : [])
           end
         end
 
