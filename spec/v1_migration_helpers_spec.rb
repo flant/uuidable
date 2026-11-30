@@ -174,13 +174,13 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
 
       before do
         alters = 0
-        allow(connection).to receive(:execute).and_wrap_original do |execute, sql, *args|
+        allow(connection).to receive(:execute).and_wrap_original do |execute, sql, *args, **kwargs|
           alters += 1 if sql.start_with?('ALTER TABLE')
           if alters == 2 && sql.start_with?('ALTER TABLE')
             execute.call("INSERT INTO uuidable_conversions (uuid, reference_uuid) VALUES ('#{late_uuid}', '#{record_uuid}')")
             execute.call("UPDATE uuidable_conversions SET reference_uuid = '#{other_uuid}' WHERE name = 'first'")
           end
-          execute.call(sql, *args)
+          execute.call(sql, *args, **kwargs)
         end
         migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
       end
@@ -254,6 +254,7 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
 
   describe '#uuidable_drop_all_pre_v1_uuid_columns!' do
     before do
+      allow(migration).to receive(:tables).and_return(%w[uuidable_conversions])
       connection.add_column(:uuidable_conversions, :notes__old, :string)
       migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
       migration.uuidable_drop_all_pre_v1_uuid_columns!
