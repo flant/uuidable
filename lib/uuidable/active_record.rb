@@ -25,14 +25,17 @@ module Uuidable
         # Configure all uuid columns for MySQL. Database may not be connected (i.e. on assets precompile), so we must supress errors.
         conn_config = respond_to?(:connection_db_config) ? connection_db_config.configuration_hash : connection_config
 
-        if conn_config[:adapter].include?('mysql') && connection.data_source_exists?(table_name)
+        if conn_config[:adapter].include?('mysql')
           begin
-            columns.select { |c| c.type == :binary && c.limit == 16 && c.name.include?('uuid') }.each do |column|
-              attribute column.name.to_sym, MySQLBinUUID::Type.new
-            end
+            if connection.data_source_exists?(table_name)
+              columns.select { |c| c.type == :binary && c.limit == 16 && c.name.include?('uuid') }.each do |column|
+                attribute column.name.to_sym, MySQLBinUUID::Type.new
+              end
 
-            include V1ModelMigration if columns.any? { |c| c.name.include?(V1MigrationHelpers::OLD_POSTFIX) }
-          rescue ::ActiveRecord::ConnectionNotEstablished, Mysql2::Error::ConnectionError, ::ActiveRecord::NoDatabaseError # rubocop:disable Lint/SuppressedException
+              include V1ModelMigration if columns.any? { |c| c.name.include?(V1MigrationHelpers::OLD_POSTFIX) }
+            end
+          # Mysql2 must stay last: the constant is resolved only when earlier classes don't match, and mysql2 may not be loaded.
+          rescue ::ActiveRecord::ConnectionNotEstablished, ::ActiveRecord::NoDatabaseError, Mysql2::Error::ConnectionError # rubocop:disable Lint/SuppressedException
           end
         end
 

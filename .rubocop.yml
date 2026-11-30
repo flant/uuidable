@@ -15,3 +15,7 @@ Metrics/AbcSize:
 
 Style/Documentation:
   Enabled: False
+
+Metrics/BlockLength:
+  Exclude:
+    - 'spec/**/*'
