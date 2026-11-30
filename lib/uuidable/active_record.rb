@@ -25,30 +25,33 @@ module Uuidable
         ::ActiveRecord::ModelSchema::ClassMethods.private_method_defined?(:type_for_column)
       end
 
+      # Before Rails 7.2: the schema defines each column with `user_provided_default: false`.
+      # Swapping the type there lets `attribute`, `serialize` and `enum` wrap or replace it.
+      def define_attribute(name, cast_type, **options)
+        if options[:user_provided_default] == false && !SchemaTypes.type_for_column_hook? &&
+           uuid_type?(connection, name, cast_type.type, cast_type.limit)
+          cast_type = MySQLBinUUID::Type.new
+        end
+        super
+      end
+
       private
 
       def load_schema!
         super
-        install_uuid_types unless SchemaTypes.type_for_column_hook?
         include V1ModelMigration if columns_hash.each_key.any? { |name| name.include?(V1MigrationHelpers::OLD_POSTFIX) }
       end
 
       def type_for_column(connection, column)
-        uuid_column?(connection, column) ? MySQLBinUUID::Type.new : super
+        uuid_type?(connection, column.name, column.type, column.limit) ? MySQLBinUUID::Type.new : super
       end
 
-      # Before Rails 7.2: replace the schema types, keeping types declared with `attribute`.
-      def install_uuid_types
-        columns_hash.each_value do |column|
-          next if !uuid_column?(connection, column) || attributes_to_define_after_schema_loads.key?(column.name)
-
-          define_attribute(column.name, MySQLBinUUID::Type.new, default: column.default, user_provided_default: false)
-        end
+      def uuid_type?(connection, name, type, limit)
+        type == :binary && limit == 16 && name.include?('uuid') && mysql?(connection)
       end
 
-      def uuid_column?(connection, column)
-        column.type == :binary && column.limit == 16 && column.name.include?('uuid') &&
-          connection.adapter_name.downcase.include?('mysql')
+      def mysql?(connection)
+        connection.adapter_name.downcase.include?('mysql')
       end
     end
 

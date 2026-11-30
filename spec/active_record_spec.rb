@@ -145,7 +145,8 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
   let(:known_uuid) { '01234567-89ab-4cde-8fab-0123456789ab' }
 
   after do
-    remove_models('UuidableEarlyRecord', 'UuidableUnreachableRecord', 'UuidableTypedRecord')
+    remove_models('UuidableEarlyRecord', 'UuidableUnreachableRecord', 'UuidableTypedRecord', 'UuidableDefaultRecord',
+                  'UuidableLateRecord')
     connection.drop_table(:uuidable_late_records, if_exists: true)
   end
 
@@ -192,6 +193,37 @@ RSpec.describe Uuidable::ActiveRecord, '.uuidable', :mysql do
 
     it 'keeps the declared type' do
       expect(type).to be_an_instance_of(ActiveModel::Type::Binary)
+    end
+  end
+
+  context 'when the model declares a default for a UUID column' do
+    subject(:record) { UuidableDefaultRecord.create!.reload }
+
+    before do
+      connection.create_table(:uuidable_late_records, &:uuid)
+      define_model('UuidableDefaultRecord', 'uuidable_late_records') do
+        uuidable
+        attribute :uuid, default: -> { '01234567-89ab-4cde-8fab-0123456789ab' }
+      end
+    end
+
+    it 'reads the binary UUID as a string', :aggregate_failures do
+      expect(UuidableDefaultRecord.type_for_attribute('uuid')).to be_an_instance_of(MySQLBinUUID::Type)
+      expect(record.uuid).to eq(known_uuid)
+    end
+  end
+
+  context 'when uuidable is declared after the schema is loaded' do
+    subject(:record) { UuidableLateRecord.create!(uuid: known_uuid).reload }
+
+    before do
+      connection.create_table(:uuidable_late_records, &:uuid)
+      define_model('UuidableLateRecord', 'uuidable_late_records').columns_hash
+      UuidableLateRecord.uuidable
+    end
+
+    it 'reads the binary UUID as a string' do
+      expect(record.uuid).to eq(known_uuid)
     end
   end
 end
