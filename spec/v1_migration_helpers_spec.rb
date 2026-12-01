@@ -569,5 +569,19 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
     it 'keeps columns that are not UUIDs' do
       expect(columns.map(&:first)).to eq(%w[id uuid reference_uuid name notes__old])
     end
+
+    context 'when a migration with change that called it is rolled back' do
+      let(:change_migration) do
+        Class.new(migration_class) do
+          def change
+            uuidable_drop_all_pre_v1_uuid_columns!
+          end
+        end.new
+      end
+
+      it 'fails' do
+        expect { change_migration.migrate(:down) }.to raise_error(ActiveRecord::IrreversibleMigration)
+      end
+    end
   end
 end

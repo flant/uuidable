@@ -45,6 +45,8 @@ module Uuidable
 
     # WARNING: this is irreversible migration! It will drop all *uuid__old columns and their indexes in all tables!
     def uuidable_drop_all_pre_v1_uuid_columns!
+      raise ::ActiveRecord::IrreversibleMigration, 'the dropped *__old columns cannot be restored' if reverting?
+
       tables.each do |table_name|
         indexes = indexes(table_name)
         change_table table_name, bulk: true do |t|
