@@ -17,24 +17,53 @@ module Uuidable
       end
     end
 
+    # Reads 16-byte UUID columns as UUID strings. The types are installed when the
+    # model loads its schema, so defining a model needs no database connection.
+    module SchemaTypes
+      # Rails 7.2 started asking the model for the type of each column.
+      def self.type_for_column_hook?
+        ::ActiveRecord::ModelSchema::ClassMethods.private_method_defined?(:type_for_column)
+      end
+
+      # Before Rails 7.2: the schema defines each column with `user_provided_default: false`.
+      # Swapping the type there lets `attribute`, `serialize` and `enum` wrap or replace it.
+      def define_attribute(name, cast_type, **options)
+        if options[:user_provided_default] == false && !SchemaTypes.type_for_column_hook? &&
+           uuid_type?(connection, name, cast_type.type, cast_type.limit)
+          cast_type = MySQLBinUUID::Type.new
+        end
+        super
+      end
+
+      private
+
+      def load_schema!
+        super
+        return unless columns_hash.each_key.any? { |name| V1ModelMigration.old_uuid_column?(name) }
+
+        include V1ModelMigration if respond_to?(:with_connection) ? with_connection { |c| mysql?(c) } : mysql?(connection)
+      end
+
+      def type_for_column(connection, column)
+        uuid_type?(connection, column.name, column.type, column.limit) ? MySQLBinUUID::Type.new : super
+      end
+
+      def uuid_type?(connection, name, type, limit)
+        type == :binary && limit == 16 && name.include?('uuid') && mysql?(connection)
+      end
+
+      def mysql?(connection)
+        connection.adapter_name.downcase.include?('mysql')
+      end
+    end
+
     # ClassMethods
     module ClassMethods
       include Finder
 
-      def uuidable(as_param: true) # rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
-        # Configure all uuid columns for MySQL. Database may not be connected (i.e. on assets precompile), so we must supress errors.
-        conn_config = respond_to?(:connection_db_config) ? connection_db_config.configuration_hash : connection_config
-
-        if conn_config[:adapter].include?('mysql') && connection.data_source_exists?(table_name)
-          begin
-            columns.select { |c| c.type == :binary && c.limit == 16 && c.name.include?('uuid') }.each do |column|
-              attribute column.name.to_sym, MySQLBinUUID::Type.new
-            end
-
-            include V1ModelMigration if columns.any? { |c| c.name.include?(V1MigrationHelpers::OLD_POSTFIX) }
-          rescue ::ActiveRecord::ConnectionNotEstablished, Mysql2::Error::ConnectionError, ::ActiveRecord::NoDatabaseError # rubocop:disable Lint/SuppressedException
-          end
-        end
+      def uuidable(as_param: true) # rubocop:disable Metrics/AbcSize, Metrics/PerceivedComplexity
+        singleton_class.prepend(SchemaTypes) unless singleton_class.include?(SchemaTypes)
+        reload_schema_from_cache if schema_loaded?
 
         after_initialize do
           self.uuid = Uuidable.generate_uuid if attributes.keys.include?('uuid') && uuid.blank?

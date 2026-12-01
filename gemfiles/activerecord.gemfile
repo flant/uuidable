@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+# Runs the suite against one Active Record version and a MySQL database:
+#   BUNDLE_GEMFILE=gemfiles/activerecord.gemfile ACTIVE_RECORD_VERSION='~> 8.1.0' bundle exec rake
+eval_gemfile File.expand_path('../Gemfile', __dir__)
+
+gem 'activerecord', ENV.fetch('ACTIVE_RECORD_VERSION')
+gem 'mysql2', '~> 0.5'
+
+# Ruby 3.4 no longer ships these as default gems, and Active Record before 7.1 does not declare them.
+gem 'base64'
+gem 'bigdecimal'
+gem 'drb'
+gem 'mutex_m'
