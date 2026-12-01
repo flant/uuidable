@@ -398,6 +398,20 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       end
     end
 
+    context 'with a primary key in a table name qualified with the database' do
+      before do
+        connection.create_table(:uuidable_keyed, id: false) { |t| t.uuid limit: 36, index: false, primary_key: true }
+      end
+
+      after { connection.drop_table(:uuidable_keyed) }
+
+      it 'refuses to convert it' do
+        expect { migration.uuidable_migrate_uuid_columns_to_v1("#{connection.current_database}.uuidable_keyed") }
+          .to raise_error(Uuidable::V1Conversion::Error, /primary or foreign key/)
+        expect(table_columns(:uuidable_keyed)).to eq([['uuid', 36, false]])
+      end
+    end
+
     context 'when a reversible migration is rolled back' do
       let(:reversible_migration) do
         Class.new(migration_class) do

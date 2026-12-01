@@ -53,13 +53,18 @@ module Uuidable
     def refuse_keys!(columns)
       keyed = @connection.select_values(<<~SQL) & columns.map(&:name)
         SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = #{@connection.quote(@table_name)}
-          AND (REFERENCED_TABLE_NAME IS NOT NULL OR CONSTRAINT_NAME = 'PRIMARY')
+        WHERE #{table_condition} AND (REFERENCED_TABLE_NAME IS NOT NULL OR CONSTRAINT_NAME = 'PRIMARY')
         UNION
-        SELECT REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
-        WHERE REFERENCED_TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = #{@connection.quote(@table_name)}
+        SELECT REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE #{table_condition('REFERENCED_')}
       SQL
       raise Error, "#{keyed.join(', ')} in #{@table_name}: part of a primary or foreign key; drop the key first" if keyed.any?
+    end
+
+    # information_schema keeps the database of a qualified table name, such as app.projects, in a column of its own.
+    def table_condition(prefix = '')
+      *database, table = @table_name.split('.', 2)
+      database = database.empty? ? 'DATABASE()' : @connection.quote(database.first)
+      "#{prefix}TABLE_SCHEMA = #{database} AND #{prefix}TABLE_NAME = #{@connection.quote(table)}"
     end
 
     # A rollback restores *__old, so it would lose rows written without the V1ModelMigration callbacks.
