@@ -39,7 +39,7 @@ RSpec.shared_examples 'UUID column names' do |method, column_method, table_args|
       receiver.public_send(method, *table_args, { column_name: :external_uuid, index: false })
     end
 
-    it 'adds no index' do
+    it 'adds no index', :aggregate_failures do
       expect(receiver).to have_received(column_method).with(*table_args, :external_uuid, :binary, limit: 16, null: false)
       expect(receiver).not_to have_received(:index)
       expect(receiver).not_to have_received(:add_index)
