@@ -120,8 +120,12 @@ module Uuidable
       column.type == :binary ? "IF(OCTET_LENGTH(#{name}) = 16, #{name}, #{converted})" : converted
     end
 
+    # Released versions passed the options to the new column, so existing migrations may give `default: nil`,
+    # which a converted column has anyway.
     def column_options(column, options)
-      options = { null: column.null, comment: column.comment }.merge((options || {}).transform_keys(&:to_sym))
+      options = (options || {}).transform_keys(&:to_sym)
+      options.delete(:default) if options[:default].nil?
+      options = { null: column.null, comment: column.comment }.merge(options)
       unknown = options.keys - %i[null comment]
       raise ArgumentError, "Unsupported options for #{column.name}: #{unknown.join(', ')}" if unknown.any?
 

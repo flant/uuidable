@@ -184,6 +184,16 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       end
     end
 
+    context 'with a nil default in the options' do
+      before do
+        migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions, { 'reference_uuid' => { null: true, default: nil } })
+      end
+
+      it 'converts the column' do
+        expect(columns).to include(['reference_uuid', 16, true])
+      end
+    end
+
     context 'with an empty string in a nullable column' do
       before do
         connection.execute("UPDATE uuidable_conversions SET reference_uuid = '' WHERE name = 'second'")
