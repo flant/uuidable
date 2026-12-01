@@ -532,6 +532,25 @@ RSpec.describe Uuidable::V1MigrationHelpers, 'safety', :mysql do
       it 'leaves it alone' do
         expect(columns).to eq(original_columns + [['external_uuid', 16, true]])
       end
+
+      context 'when a reversible rollback that lists it is migrated down' do
+        let(:reversible_migration) do
+          Class.new(migration_class) do
+            def change
+              uuidable_rollback_uuid_columns_from_v1(:uuidable_conversions, :external_uuid)
+            end
+          end.new
+        end
+
+        before do
+          reversible_migration.migrate(:up)
+          reversible_migration.migrate(:down)
+        end
+
+        it 'leaves it alone' do
+          expect(columns).to eq(original_columns + [['external_uuid', 16, true]])
+        end
+      end
     end
   end
 

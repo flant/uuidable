@@ -88,7 +88,7 @@ The original values stay in `*__old` columns, which models keep writing while th
 
 - A converted column keeps the nullability and comment of the original; override them with `null:` and `comment:` in its options. Its default is not carried over; a rollback restores it.
 - An empty string becomes `NULL`. A column that ends up `NOT NULL` with empty or `NULL` values is refused.
-- A listed column that is not a 36-byte UUID column raises an error; pass `skip_type_check: true` to convert a column of another type, such as `varchar(36)`. On Ruby 2.7, use string keys in the list or pass a keyword after it.
+- A listed column that is not a 36-byte UUID column raises an error; pass `skip_type_check: true` to convert a column of another type, such as `varchar(36)`. A listed column that is 16 bytes already is skipped, also with `skip_type_check: true`. On Ruby 2.7, use string keys in the list or pass a keyword after it.
 - Each step is a single `ALTER TABLE`. If a call fails, for example on a value that is not a UUID or on two UUIDs that differ only in case under a unique index, its table is left unchanged. Should the cleanup fail as well, drop the remaining `*__new` column before running it again.
 - MySQL commits each step, so a migration with several calls can stop halfway. Fix the data and run it again: the columns it already converted are skipped.
 - Without a column list a call covers the whole table, and so does its rollback; in `change` it is refused when the table is already partly converted, even by an earlier call of the same migration, so convert listed columns and then the rest of a table in `up` and `down`. In `change`, list only the columns that migration converts, as its rollback restores every listed one.

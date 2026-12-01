@@ -78,21 +78,21 @@ module Uuidable
 
     private
 
-    # Columns an earlier run converted are skipped, so a migration that stopped halfway can run again.
-    # A listed column that is 16 bytes already, as in a database built by running the migrations on 1.x, is not refused.
+    # Columns that are 16 bytes already are skipped, even with skip_type_check: those an earlier run converted,
+    # so a migration that stopped halfway can run again, and those created on 1.x, as in a database built by
+    # running the migrations there.
     def uuidable_convert_to_v1(table_name, columns_options, opts)
-      converted = converted_column_names(table_name)
       all_columns = connection.columns(table_name)
-      columns = all_columns.select { |column| convertible?(column, columns_options, converted, opts) }
       binary = all_columns.select { |column| valid_column_for_migration?(column, limit: 16) }.map(&:name)
+      columns = all_columns.select { |column| convertible?(column, columns_options, binary, opts) }
       refuse_missing!(table_name, columns_options.keys - binary - columns.map(&:name),
                       'not a pre-v1 UUID column; check the name, or pass skip_type_check: true for a column of another type')
-      refuse_partly_converted!(table_name, converted) if columns_options.empty? && columns.any?
+      refuse_partly_converted!(table_name, converted_column_names(table_name)) if columns_options.empty? && columns.any?
       V1Conversion.new(connection, table_name).migrate(columns, columns_options)
     end
 
-    def convertible?(column, columns_options, converted, opts)
-      (columns_options.empty? || columns_options.key?(column.name)) && !converted.include?(column.name) &&
+    def convertible?(column, columns_options, binary, opts)
+      (columns_options.empty? || columns_options.key?(column.name)) && !binary.include?(column.name) &&
         valid_column_for_migration?(column, **opts)
     end
 
