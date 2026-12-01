@@ -95,6 +95,8 @@ RSpec.describe Uuidable::V1MigrationHelpers, :mysql do
 
   describe '#uuidable_drop_all_pre_v1_uuid_columns!' do
     before do
+      # The helper walks every table of the database; keep it to this spec's table.
+      allow(migration).to receive(:tables).and_return(%w[uuidable_conversions])
       migration.uuidable_migrate_uuid_columns_to_v1(:uuidable_conversions)
       migration.uuidable_drop_all_pre_v1_uuid_columns!
     end

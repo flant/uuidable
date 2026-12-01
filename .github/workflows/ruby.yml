@@ -1,37 +1,74 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-# This workflow will download a prebuilt Ruby version, install dependencies and run tests with Rake
-# For more information see: https://github.com/marketplace/actions/setup-ruby-jruby-and-truffleruby
-
 name: Test
 
 on:
   push:
-    branches: [ '*' ]
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    runs-on: ${{ matrix.os }}-latest
-    strategy:
-      matrix:
-        os: [ubuntu, macos]
-        ruby-version: ['2.7', '3.0', '3.1']
-
+    name: RuboCop and specs without a database
+    runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-    - name: Set up Ruby
-    # To automatically get bug fixes and new Ruby versions for ruby/setup-ruby,
-    # change this to (see https://github.com/ruby/setup-ruby#versioning):
-      uses: ruby/setup-ruby@v1
-      with:
-        ruby-version: ${{ matrix.ruby-version }}
-        bundler-cache: true # runs 'bundle install' and caches installed gems automatically
-    - name: Run rubocop
-      run: bundle exec rubocop
-    - name: Run tests
-      run: bundle exec rake
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '2.7'
+          bundler-cache: true
+      - run: bundle exec rubocop
+      - run: bundle exec rake
+
+  detect:
+    name: Detect MySQL specs
+    runs-on: ubuntu-latest
+    outputs:
+      mysql: ${{ steps.check.outputs.mysql }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: echo "mysql=$([ -f gemfiles/activerecord.gemfile ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  mysql:
+    name: MySQL
+    needs: detect
+    if: needs.detect.outputs.mysql == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ruby: '2.7', activerecord: '6.1' }
+          - { ruby: '3.2', activerecord: '7.1' }
+          - { ruby: '3.4', activerecord: '7.2' }
+          - { ruby: '4.0', activerecord: '8.1' }
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: uuidable_test
+        ports: ['127.0.0.1:3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      BUNDLE_GEMFILE: gemfiles/activerecord.gemfile
+      ACTIVE_RECORD_VERSION: '~> ${{ matrix.activerecord }}.0'
+      UUIDABLE_DATABASE_URL: mysql2://root@127.0.0.1:3306/uuidable_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          # The gemspec requires Bundler 2.x; Ruby 2.7 ships 2.1 and Ruby 4.0 ships 4.x.
+          bundler: '2.4.22'
+          bundler-cache: true
+      - run: bundle exec rspec
