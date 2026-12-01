@@ -15,11 +15,23 @@ module Uuidable
 
       positional || keyword || COLUMN_NAME
     end
+
+    # Splits migration arguments into the column name and its options. Pre-1.0 migrations pass
+    # options as a positional hash, which Ruby 3 no longer turns into keywords.
+    def column_arguments(name, opts)
+      if name.is_a?(Hash)
+        opts = name.merge(opts)
+        name = nil
+      end
+
+      [name, opts]
+    end
   end
 
   # Module adds method to table definition
   module TableDefinition
     def uuid(column_name = nil, **opts)
+      column_name, opts = Uuidable.column_arguments(column_name, opts)
       index_opts = opts.delete(:index)
       index_opts = {} if index_opts.nil?
 
@@ -33,6 +45,7 @@ module Uuidable
   # Module adds method to alter table migration
   module Migration
     def add_uuid_column(table_name, column_name = nil, **opts)
+      column_name, opts = Uuidable.column_arguments(column_name, opts)
       index_opts = opts.delete(:index)
       index_opts = {} if index_opts == true
 
